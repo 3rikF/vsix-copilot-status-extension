@@ -48,12 +48,13 @@ public class GitHubStatusBarViewModel : INotifyPropertyChanged
 
 	/// <summary>
 	/// Premium interactions used as a fraction in the range [0, 1] (null if unavailable).
+	/// Falls back to chat usage when there is no premium entitlement.
 	/// </summary>
 	public double? PremiumInteractionsUsedPercent
-		=> PersonalInfo?.QuotaSnapshots?.PremiumInteractions?.PercentUsed;
+		=> GetDisplayedQuota(PersonalInfo)?.PercentUsed;
 
 	/// <summary>
-	/// Fraction of the current monthly premium-interactions period that has elapsed.
+	/// Fraction of the current monthly displayed-quota period that has elapsed.
 	/// The quota API exposes the next reset instant, so the start of the period is
 	/// derived as the previous monthly reset.
 	/// </summary>
@@ -162,9 +163,17 @@ public class GitHubStatusBarViewModel : INotifyPropertyChanged
 	private DateTimeOffset? PremiumInteractionsResetDateUtc
 		=> GetPremiumInteractionsResetDateUtc(PersonalInfo);
 
+	private static QuotaDetail? GetDisplayedQuota(CopilotQuotaResponse? personalQuota)
+	{
+		QuotaDetail? premiumQuota = personalQuota?.QuotaSnapshots?.PremiumInteractions;
+		return premiumQuota is { Entitlement: 0, Unlimited: false }
+			? personalQuota?.QuotaSnapshots?.Chat ?? premiumQuota
+			: premiumQuota;
+	}
+
 	internal static DateTimeOffset? GetPremiumInteractionsResetDateUtc(CopilotQuotaResponse? personalQuota)
 	{
-		long quotaResetAt = personalQuota?.QuotaSnapshots?.PremiumInteractions?.QuotaResetAt ?? 0;
+		long quotaResetAt = GetDisplayedQuota(personalQuota)?.QuotaResetAt ?? 0;
 		if (quotaResetAt > 0)
 		{
 			try
