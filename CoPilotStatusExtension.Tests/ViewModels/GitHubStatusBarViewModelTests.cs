@@ -1,9 +1,9 @@
 using System;
-using System.Globalization;
+using System.Threading.Tasks;
 
 using CoPilotStatusExtension.GitHubApiModels;
+using CoPilotStatusExtension.Models;
 using CoPilotStatusExtension.ViewModels;
-using CoPilotStatusExtension.Views.Converters;
 
 using Xunit;
 
@@ -16,19 +16,24 @@ public sealed class GitHubStatusBarViewModelTests
 	//-----------------------------------------------------------------------------------------------------------------
 	#region Test Helper
 
-	private static CopilotQuotaResponse CreateQuotaResponse(long premiumResetAt, DateTimeOffset responseResetDate)
+	private static GitHubStatusBarViewModel CreateViewModelWithPremiumQuota(long premiumResetAt, DateTimeOffset responseResetDate)
 	{
-		return new()
+		CopilotQuotaResponse quota = new ()
 		{
 			QuotaResetDateUtc	= responseResetDate,
-			QuotaSnapshots		= new QuotaSnapshots
+			QuotaSnapshots		= new ()
 			{
 				PremiumInteractions = new ()
 				{
-					QuotaResetAt	= premiumResetAt
+					Entitlement		= 100,
+					QuotaResetAt	= premiumResetAt,
 				},
 			},
 		};
+
+		GitHubStatusBarViewModel viewModel = new ();
+		viewModel.SetData(null, null, quota, null);
+		return viewModel;
 	}
 
 	#endregion Test Helper
@@ -60,46 +65,155 @@ public sealed class GitHubStatusBarViewModelTests
 	#endregion Meta Tests
 
 	//-----------------------------------------------------------------------------------------------------------------
-	#region Test Methods: GetPremiumInteractionsResetDateUtc
+	#region Test Methods: Main Quota
 
 	[Fact]
-	public void GetPremiumInteractionsResetDateUtc_PrefersPremiumInteractionsTimestamp()
+	public void SetData_KeepsPremiumQuotaWhenFullyUsedEvenWithCompletionsPreferred()
+	{
+		CopilotQuotaResponse quota = new ()
+		{
+			Login = "octocat",
+			CopilotPlan = "individual",
+			QuotaSnapshots = new ()
+			{
+				PremiumInteractions = new () { QuotaId = "premium_interactions", Entitlement = 100, PercentRemaining = 0d },
+				Completions = new () { QuotaId = "completions", Entitlement = 2000, PercentRemaining = 0.95d },
+			},
+		};
+		GitHubStatusBarViewModel viewModel = new (EFreeQuotaIndicator.Completions);
+
+		viewModel.SetData(null, null, quota, null);
+
+		Assert.Equal("premium_interactions", viewModel.MainQuotaId);
+		Assert.Equal(1d, viewModel.MainQuotaUsedPercent);
+		Assert.True(viewModel.CanOpenPremiumUsagePage);
+	}
+
+	[Theory]
+	[InlineData(null, "chat", 0.593d, 0)]
+	[InlineData("Chat", "chat", 0.593d, 0)]
+	[InlineData("Completions", "completions", 0.046d, 1)]
+	public async Task SetData_UsesConfiguredQuotaWhenPremiumEntitlementIsZero(string? setting, string expectedQuotaId, double expectedUsage, int resetOffsetDays)
+	{
+		const string SettingName = "COPILOT_STATUS_FREE_QUOTA";
+		DateTimeOffset chatReset = new (2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+		CopilotQuotaResponse quota = new ()
+		{
+			Login = "octocat",
+			QuotaResetDateUtc = chatReset.AddDays(2),
+			QuotaSnapshots = new ()
+			{
+				PremiumInteractions = new () { QuotaId = "premium_interactions" },
+				Chat = new () { QuotaId = "chat", Entitlement = 200, PercentRemaining = 0.407d, QuotaResetAt = chatReset.ToUnixTimeSeconds() },
+				Completions = new () { QuotaId = "completions", Entitlement = 2000, PercentRemaining = 0.954d, QuotaResetAt = chatReset.AddDays(1).ToUnixTimeSeconds() },
+			},
+		};
+
+		string? originalSetting = Environment.GetEnvironmentVariable(SettingName);
+		EFreeQuotaIndicator freeQuotaIndicator;
+		try
+		{
+			Environment.SetEnvironmentVariable(SettingName, setting);
+			freeQuotaIndicator = await ExtensionSettings.LoadFreeQuotaIndicatorAsync();
+		}
+		finally
+		{
+			Environment.SetEnvironmentVariable(SettingName, originalSetting);
+		}
+
+		GitHubStatusBarViewModel viewModel = new (freeQuotaIndicator);
+		viewModel.SetData(null, null, quota, null);
+
+		Assert.Equal(expectedQuotaId, viewModel.MainQuotaId);
+		Assert.Equal(expectedUsage, Assert.IsType<double>(viewModel.MainQuotaUsedPercent), precision: 8);
+		Assert.Equal($"octocat: {expectedUsage:P1}", viewModel.StatusText);
+		Assert.Equal(chatReset.AddDays(resetOffsetDays), viewModel.MainQuotaResetDateUtc);
+		Assert.Collection(viewModel.QuotaDetails,
+			detail => Assert.Equal("premium_interactions", detail.QuotaId),
+			detail => Assert.Equal("chat", detail.QuotaId),
+			detail => Assert.Equal("completions", detail.QuotaId));
+	}
+
+	[Fact]
+	public void SetData_FallsBackToChatWhenPreferredCompletionsQuotaIsUnlimited()
+	{
+		CopilotQuotaResponse quota = new ()
+		{
+			Login = "octocat",
+			CopilotPlan = "individual",
+			QuotaSnapshots = new ()
+			{
+				Chat = new () { QuotaId = "chat", Entitlement = 200, PercentRemaining = 1d },
+				Completions = new () { QuotaId = "completions", Entitlement = 2000, Unlimited = true },
+			},
+		};
+		GitHubStatusBarViewModel viewModel = new (EFreeQuotaIndicator.Completions);
+
+		viewModel.SetData(null, null, quota, null);
+
+		Assert.Equal("chat", viewModel.MainQuotaId);
+		Assert.Equal(0d, viewModel.MainQuotaUsedPercent);
+		Assert.False(viewModel.CanOpenPremiumUsagePage);
+	}
+
+	[Fact]
+	public void SetData_ClearsIndicatorWhenRefreshedQuotasAreUnavailable()
+	{
+		GitHubStatusBarViewModel viewModel = CreateViewModelWithPremiumQuota(0, DateTimeOffset.UtcNow.AddDays(1));
+		CopilotQuotaResponse quota = new ()
+		{
+			Login = "octocat",
+			QuotaResetDateUtc = DateTimeOffset.UtcNow.AddDays(1),
+		};
+
+		viewModel.SetData(null, null, quota, null);
+
+		Assert.Equal("octocat", viewModel.StatusText);
+		Assert.Null(viewModel.MainQuotaUsedPercent);
+		Assert.Null(viewModel.CurrentPeriodElapsedPercent);
+	}
+
+	#endregion Test Methods: Main Quota
+
+	//-----------------------------------------------------------------------------------------------------------------
+	#region Test Methods: Quota Period
+
+	[Fact]
+	public void MainQuotaResetDateUtc_PrefersSelectedQuotaTimestamp()
 	{
 		//---- ARRANGE --------------------------------------------------------
 		DateTimeOffset premiumResetDate		= new(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
 		DateTimeOffset responseResetDate	= new(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
 
 		//---- ACT ------------------------------------------------------------
-		CopilotQuotaResponse quota = CreateQuotaResponse(premiumResetDate.ToUnixTimeSeconds(), responseResetDate);
+		GitHubStatusBarViewModel viewModel = CreateViewModelWithPremiumQuota(premiumResetDate.ToUnixTimeSeconds(), responseResetDate);
 
 		//---- ASSERT ---------------------------------------------------------
-		Assert.Equal(premiumResetDate, GitHubStatusBarViewModel.GetPremiumInteractionsResetDateUtc(quota));
+		Assert.Equal(premiumResetDate, viewModel.MainQuotaResetDateUtc);
 	}
 
 	[Theory]
 	[InlineData(-1)]
 	[InlineData(0)]
 	[InlineData(long.MaxValue)]
-	public void GetPremiumInteractionsResetDateUtc_FallsBackWhenPremiumTimestampIsInvalid(long testUnixSeconds)
+	public void MainQuotaResetDateUtc_FallsBackWhenQuotaTimestampIsInvalid(long testUnixSeconds)
 	{
 		//---- ARRANGE --------------------------------------------------------
 		DateTimeOffset responseResetDate = new(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
 
 		//---- ACT ------------------------------------------------------------
-		CopilotQuotaResponse quota = CreateQuotaResponse(testUnixSeconds, responseResetDate);
+		GitHubStatusBarViewModel viewModel = CreateViewModelWithPremiumQuota(testUnixSeconds, responseResetDate);
 
 		//---- ASSERT ---------------------------------------------------------
-		Assert.Equal(responseResetDate, GitHubStatusBarViewModel.GetPremiumInteractionsResetDateUtc(quota));
+		Assert.Equal(responseResetDate, viewModel.MainQuotaResetDateUtc);
 	}
 
 	[Fact]
-	public void GetPremiumInteractionsResetDateUtc_ReturnsNullWhenNoResetDateIsAvailable()
+	public void MainQuotaResetDateUtc_ReturnsNullWhenNoResetDateIsAvailable()
 	{
-		//---- ARRANGE --------------------------------------------------------
-		//---- ACT ------------------------------------------------------------
-		//---- ASSERT ---------------------------------------------------------
-		Assert.Null(GitHubStatusBarViewModel.GetPremiumInteractionsResetDateUtc(null));
-		Assert.Null(GitHubStatusBarViewModel.GetPremiumInteractionsResetDateUtc(new CopilotQuotaResponse()));
+		GitHubStatusBarViewModel viewModel = CreateViewModelWithPremiumQuota(0, default);
+
+		Assert.Null(viewModel.MainQuotaResetDateUtc);
 	}
 
 	[Fact]

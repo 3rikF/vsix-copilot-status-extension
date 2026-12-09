@@ -75,13 +75,13 @@
 
 				<ProgressBar
 					Style			="{StaticResource UsageProgressBarStyle}"
-					Visibility		="{Binding PremiumInteractionsUsedPercent, Converter={StaticResource NullToVisibility}}"
+					Visibility		="{Binding MainQuotaUsedPercent, Converter={StaticResource NullToVisibility}}"
 					Margin			="0"
 					Padding			="0"
 					Height			="3"
 					VerticalAlignment="Bottom"
 
-					Value			="{Binding PremiumInteractionsUsedPercent, Mode=OneWay, TargetNullValue=0}"
+					Value			="{Binding MainQuotaUsedPercent, Mode=OneWay, TargetNullValue=0}"
 
 					d:Visibility	="Visible"
 					d:Background	="#FFA0A0A0"
@@ -100,7 +100,7 @@
 						<Grid.ToolTip>
 							<StackPanel>
 								<TextBlock Text="{Binding CurrentPeriodElapsedPercent, StringFormat='Time elapsed: {0:P1}'}" />
-								<TextBlock Text="{Binding PremiumInteractionsUsedPercent, StringFormat='Quota used: {0:P1}'}" />
+								<TextBlock Text="{Binding MainQuotaUsedPercent, StringFormat='Quota used: {0:P1}'}" />
 								<TextBlock Text="{Binding UsagePaceStatusText}" />
 							</StackPanel>
 						</Grid.ToolTip>
@@ -183,6 +183,11 @@
 							<TextBlock
 								Text		="{Binding ExtensionNameAndVersion}"
 								FontWeight	="Bold"
+								/>
+
+							<TextBlock
+								Visibility	="{Binding MainQuotaId, Converter={StaticResource NullToVisibility}}"
+								Text		="{Binding MainQuotaId, Converter={StaticResource SimpleTranslation}, StringFormat='Quota: {0}'}"
 								/>
 
 							<StackPanel

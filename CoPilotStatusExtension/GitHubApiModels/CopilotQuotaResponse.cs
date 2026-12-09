@@ -80,7 +80,7 @@ public sealed class CopilotQuotaResponse
 	public string QuotaResetDate { get; set; } = string.Empty;
 
 	[JsonProperty("quota_snapshots")]
-	public QuotaSnapshots QuotaSnapshots { get; set; } = new QuotaSnapshots();
+	public QuotaSnapshots? QuotaSnapshots { get; set; }
 
 	[JsonProperty("quota_reset_date_utc")]
 	public DateTimeOffset QuotaResetDateUtc { get; set; }

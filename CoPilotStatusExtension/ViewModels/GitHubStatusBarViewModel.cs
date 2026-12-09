@@ -20,9 +20,19 @@ public class GitHubStatusBarViewModel : INotifyPropertyChanged
 	//-----------------------------------------------------------------------------------------------------------------
 	#region Fields
 
+	private readonly EFreeQuotaIndicator _freeQuotaIndicator;
+	private QuotaDetail? _mainQuota;
 	private CopilotBillingUsage?	_githubBillingUsage;
 
 	#endregion Fields
+
+	public GitHubStatusBarViewModel()
+		: this(EFreeQuotaIndicator.Chat)
+	{
+	}
+
+	internal GitHubStatusBarViewModel(EFreeQuotaIndicator freeQuotaIndicator)
+		=> _freeQuotaIndicator = freeQuotaIndicator;
 
 	//-----------------------------------------------------------------------------------------------------------------
 	#region UI Bindable Properties
@@ -33,8 +43,10 @@ public class GitHubStatusBarViewModel : INotifyPropertyChanged
 	public bool HasValidToken
 		=> !string.IsNullOrWhiteSpace(PersonalInfo?.Login);
 
-	public bool IsPrivateUser
-		=> PersonalInfo?.CopilotPlan?.Equals("individual", StringComparison.OrdinalIgnoreCase) ?? false;
+	public bool CanOpenPremiumUsagePage
+		=> _mainQuota is not null
+			&& ReferenceEquals(_mainQuota, PersonalInfo?.QuotaSnapshots?.PremiumInteractions)
+			&& string.Equals(PersonalInfo?.CopilotPlan, "individual", StringComparison.OrdinalIgnoreCase);
 
 	/// <summary>
 	/// The text shown in the status  bar item.
@@ -46,25 +58,28 @@ public class GitHubStatusBarViewModel : INotifyPropertyChanged
 	public string ExtensionNameAndVersion
 		{ get;} = $"{CoPilotStatusExtensionPackage.EXTENSION_NAME} v{VersionHelper.GetExtensionVersion("?.?.?")}";
 
-	/// <summary>
-	/// Premium interactions used as a fraction in the range [0, 1] (null if unavailable).
-	/// </summary>
-	public double? PremiumInteractionsUsedPercent
-		=> PersonalInfo?.QuotaSnapshots?.PremiumInteractions?.PercentUsed;
+	public string? MainQuotaId
+		=> _mainQuota?.QuotaId;
 
 	/// <summary>
-	/// Fraction of the current monthly premium-interactions period that has elapsed.
+	/// Main quota used as a fraction in the range [0, 1] (null if unavailable).
+	/// </summary>
+	public double? MainQuotaUsedPercent
+		=> _mainQuota?.PercentUsed;
+
+	/// <summary>
+	/// Fraction of the current monthly quota period that has elapsed.
 	/// The quota API exposes the next reset instant, so the start of the period is
 	/// derived as the previous monthly reset.
 	/// </summary>
 	public double? CurrentPeriodElapsedPercent
-		=> CalculateCurrentPeriodElapsedPercent(PremiumInteractionsResetDateUtc, DateTimeOffset.UtcNow);
+		=> CalculateCurrentPeriodElapsedPercent(MainQuotaResetDateUtc, DateTimeOffset.UtcNow);
 
 	public string UsagePaceStatusText
 	{
 		get
 		{
-			if (PremiumInteractionsUsedPercent is not double usage
+			if (MainQuotaUsedPercent is not double usage
 				|| CurrentPeriodElapsedPercent is not double elapsed)
 			{
 				return string.Empty;
@@ -81,22 +96,7 @@ public class GitHubStatusBarViewModel : INotifyPropertyChanged
 	}
 
 	public IEnumerable<QuotaDetail> QuotaDetails
-	{
-		get
-		{
-			if (PersonalInfo?.QuotaSnapshots is null)
-				yield break;
-
-			if (PersonalInfo.QuotaSnapshots.PremiumInteractions is not null)
-				yield return PersonalInfo.QuotaSnapshots.PremiumInteractions;
-
-			if (PersonalInfo.QuotaSnapshots.Chat is not null)
-				yield return PersonalInfo.QuotaSnapshots.Chat;
-
-			if (PersonalInfo.QuotaSnapshots.Completions is not null)
-				yield return PersonalInfo.QuotaSnapshots.Completions;
-		}
-	}
+		=> PersonalInfo?.QuotaSnapshots?.GetDetails() ?? [];
 
 	public CopilotUserInfo? AccountInfo
 		{get; private set; } = null;
@@ -129,11 +129,28 @@ public class GitHubStatusBarViewModel : INotifyPropertyChanged
 		_githubBillingUsage		= billingUsage;
 		PersonalInfo			= personalQuota;
 		ApiRateLimitInfo		= apiRateLimit;
+		_mainQuota				= SelectMainQuota(personalQuota?.QuotaSnapshots);
 
 		StatusText				= GetStatusText();
 
 		RaiseAllPropertyChanged();
 	}
+
+	private QuotaDetail? SelectMainQuota(QuotaSnapshots? snapshots)
+	{
+		if (GetLimitedQuota(snapshots?.PremiumInteractions) is { } premiumQuota)
+			return premiumQuota;
+
+		QuotaDetail? chatQuota = GetLimitedQuota(snapshots?.Chat);
+		QuotaDetail? completionsQuota = GetLimitedQuota(snapshots?.Completions);
+
+		return _freeQuotaIndicator == EFreeQuotaIndicator.Completions
+			? completionsQuota ?? chatQuota
+			: chatQuota ?? completionsQuota;
+	}
+
+	private static QuotaDetail? GetLimitedQuota(QuotaDetail? quota)
+		=> quota is { Entitlement: > 0, Unlimited: false } ? quota : null;
 
 	private string GetStatusText()
 	{
@@ -153,32 +170,34 @@ public class GitHubStatusBarViewModel : INotifyPropertyChanged
 			_ = sb.Append("Status not available");
 
 		//-------------------------------------------------
-		if (PremiumInteractionsUsedPercent is not null)
-			_ = sb.Append($": {PremiumInteractionsUsedPercent:P1}");
+		if (MainQuotaUsedPercent is double usage)
+			_ = sb.Append($": {usage:P1}");
 		//-------------------------------------------------
 		return sb.ToString();
 	}
 
-	private DateTimeOffset? PremiumInteractionsResetDateUtc
-		=> GetPremiumInteractionsResetDateUtc(PersonalInfo);
-
-	internal static DateTimeOffset? GetPremiumInteractionsResetDateUtc(CopilotQuotaResponse? personalQuota)
+	internal DateTimeOffset? MainQuotaResetDateUtc
 	{
-		long quotaResetAt = personalQuota?.QuotaSnapshots?.PremiumInteractions?.QuotaResetAt ?? 0;
-		if (quotaResetAt > 0)
+		get
 		{
-			try
-			{
-				return DateTimeOffset.FromUnixTimeSeconds(quotaResetAt);
-			}
-			catch (ArgumentOutOfRangeException)
-			{
-				// Fall back to the response-level reset date below.
-			}
-		}
+			if (_mainQuota is null)
+				return null;
 
-		DateTimeOffset responseResetDate = personalQuota?.QuotaResetDateUtc ?? default;
-		return responseResetDate == default ? null : responseResetDate;
+			if (_mainQuota.QuotaResetAt > 0)
+			{
+				try
+				{
+					return DateTimeOffset.FromUnixTimeSeconds(_mainQuota.QuotaResetAt);
+				}
+				catch (ArgumentOutOfRangeException)
+				{
+					// Fall back to the response-level reset date below.
+				}
+			}
+
+			DateTimeOffset responseResetDate = PersonalInfo?.QuotaResetDateUtc ?? default;
+			return responseResetDate == default ? null : responseResetDate;
+		}
 	}
 
 	/// <summary>

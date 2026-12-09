@@ -13,7 +13,7 @@
 At a glance you can see:
 
 - Your GitHub **username**
-- The **percentage of premium interactions used** (e.g. GPT-4o, Claude Sonnet …)
+- The **percentage of your main quota used**: AI credits when available, otherwise Chat by default
 - A **progress bar** in the status bar that fills as your quota is consumed
 - A **time marker** on the progress bar showing how much of the current monthly quota period has elapsed
 
@@ -59,7 +59,7 @@ which currently logs the startup sequence.
 |---|---|
 | Visual Studio | 2026 (18.5) or later — Community, Professional, or Enterprise |
 | .NET Framework | 4.5 or later (included with Visual Studio) |
-| GitHub Account | With an active GitHub Copilot subscription |
+| GitHub Account | With access to GitHub Copilot (Free or paid) |
 
 ## Installation
 
@@ -79,6 +79,8 @@ which currently logs the startup sequence.
 ## Configuration
 
 No configuration is needed. The extension uses the access token from the currently signed-in GitHub user in Visual Studio.
+
+To prefer **Completions** instead of **Chat** when no AI-credit allowance is available, set the `COPILOT_STATUS_FREE_QUOTA` user environment variable to `Completions` and restart Visual Studio. Set it to `Chat` or remove it to restore the default. If the preferred quota is unavailable, the extension uses the other quota when available.
 
 ## How It Works
 
