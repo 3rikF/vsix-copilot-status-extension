@@ -244,7 +244,8 @@ public sealed class CoPilotStatusExtensionPackage : AsyncPackage
 
 		await ExtensionLogger.LogAsync("StatusBar found: Adding status bar item");
 
-		_statusControl = new GitHubStatusBarControl();
+		EFreeQuotaIndicator freeQuotaIndicator = await ExtensionSettings.LoadFreeQuotaIndicatorAsync();
+		_statusControl = new GitHubStatusBarControl(freeQuotaIndicator);
 		StatusBarItem item = new()
 		{
 			Content = _statusControl,
@@ -328,12 +329,8 @@ public sealed class CoPilotStatusExtensionPackage : AsyncPackage
 				.ConfigureAwait(false);
 
 			//--- reset all double percentage values from [0-100] to [0-1] for more convenient binding in the UI ---
-			if (personalQuota?.QuotaSnapshots is not null)
-			{
-				personalQuota.QuotaSnapshots.Chat.PercentRemaining /= 100;
-				personalQuota.QuotaSnapshots.Completions.PercentRemaining /= 100;
-				personalQuota.QuotaSnapshots.PremiumInteractions.PercentRemaining /= 100;
-			}
+			foreach (QuotaDetail quota in personalQuota?.QuotaSnapshots?.GetDetails() ?? [])
+				quota.PercentRemaining /= 100;
 
 			//---- Update Status UI -------------------------------------------
 			await JoinableTaskFactory.SwitchToMainThreadAsync();

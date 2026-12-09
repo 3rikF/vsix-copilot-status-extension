@@ -232,7 +232,7 @@
 								Background			="Transparent"
 								BorderBrush			="Transparent"
 								Foreground			="{DynamicResource {x:Static platformUI:EnvironmentColors.MainWindowActiveIconDefaultBrushKey}}"
-								Value				="{Binding PremiumInteractionsUsedPercent, Mode=OneWay}"
+								Value				="{Binding MainQuotaUsedPercent, Mode=OneWay, TargetNullValue=0}"
 								d:Value				="{StaticResource PreviewProgress}"
 								/>
 					</Grid>
@@ -259,17 +259,17 @@
 						FontWeight			="DemiBold"
 						Click				="OnUserProfileClick"
 						Tag					="https://github.com/settings/billing/premium_requests_usage"
-						IsEnabled			="{Binding IsPrivateUser}"
+						IsEnabled			="{Binding CanOpenPremiumUsagePage}"
 						>
 						<Button.Content>
 							<TextBlock
 								HorizontalAlignment	="Right"
-								Text				="{Binding PremiumInteractionsUsedPercent, Mode=OneWay, StringFormat='{}{0:P1}', TargetNullValue='n/a'}"
+								Text				="{Binding MainQuotaUsedPercent, Mode=OneWay, StringFormat='{}{0:P1}', TargetNullValue='n/a'}"
 								d:Text				="42%"
 								>
 
 								<TextBlock.ToolTip>
-									<TextBlock Text ="{Binding PremiumInteractionsUsedPercent, Mode=OneWay, StringFormat='{}{0:P3}', TargetNullValue='n/a'}"/>
+									<TextBlock Text ="{Binding MainQuotaUsedPercent, Mode=OneWay, StringFormat='{}{0:P3}', TargetNullValue='n/a'}"/>
 								</TextBlock.ToolTip>
 							</TextBlock>
 						</Button.Content>
